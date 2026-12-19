@@ -8,6 +8,14 @@
     "category": "General",
     "versions": [
       {
+        "version": "0.2.0.100",
+        "changelog": "### Features\n- show impact, maintenance target, extension and notes in the bubble (4a7ca38)\n- read impacted_by, target, extension and updates from portal 2.2.0 (3cde86a)\n\n### Other changes\n- the 2.2.0 details need Status Portal 2.2.0 and degrade cleanly before it (b7e79f1)\n- the first stable release, v0.1.0 (7ada2ee)\n- the handoff after rc.2 (4a0c3b3)\n\n**Full changelog**: https://github.com/Adam4125-officiel/Jelly-portal/compare/v0.1.0...v0.2.0",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/Adam4125-officiel/Jelly-portal/releases/download/v0.2.0/jelly-portal_0.2.0.100.zip",
+        "checksum": "7E2FEC805D35E45DB3838A798CD9BBE5",
+        "timestamp": "2026-12-19T21:04:00Z"
+      },
+      {
         "version": "0.2.0.1",
         "changelog": "### Features\n- show impact, maintenance target, extension and notes in the bubble (4a7ca38)\n- read impacted_by, target, extension and updates from portal 2.2.0 (3cde86a)\n\n### Other changes\n- the 2.2.0 details need Status Portal 2.2.0 and degrade cleanly before it (b7e79f1)\n- the first stable release, v0.1.0 (7ada2ee)\n- the handoff after rc.2 (4a0c3b3)\n\n**Full changelog**: https://github.com/Adam4125-officiel/Jelly-portal/compare/v0.1.0...v0.2.0-rc.1",
         "targetAbi": "12.2.0.0",
