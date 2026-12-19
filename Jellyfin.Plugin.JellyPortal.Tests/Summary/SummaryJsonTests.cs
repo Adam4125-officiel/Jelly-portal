@@ -28,9 +28,9 @@ public class SummaryJsonTests
             maintenance: [Active(TimeSpan.FromHours(1), "Jellyfin"), Upcoming(TimeSpan.FromHours(2), "Jellyfin")],
             announcements: [new PortalAnnouncement("t", "m", "info", true)]);
         var root = Serialised(Calc(snapshot));
-        Assert.Equal(["name", "status", "priority"], Keys(root.GetProperty("services")[0]));
+        Assert.Equal(["name", "status", "priority", "impacted", "impactedBy"], Keys(root.GetProperty("services")[0]));
         Assert.Equal(["title", "status", "since", "services", "priority"], Keys(root.GetProperty("incidents")[0]));
-        string[] window = ["title", "description", "startsAt", "endsAt", "services", "priority", "inWindow"];
+        string[] window = ["title", "description", "startsAt", "endsAt", "services", "priority", "inWindow", "target", "extended", "originalEnds", "updates"];
         Assert.Equal(window, Keys(root.GetProperty("maintenance").GetProperty("ongoing")[0]));
         Assert.Equal(window, Keys(root.GetProperty("maintenance").GetProperty("upcoming")[0]));
         Assert.Equal(["title", "message", "type", "pinned"], Keys(root.GetProperty("announcements")[0]));

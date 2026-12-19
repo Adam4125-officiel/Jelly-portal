@@ -158,4 +158,78 @@ public class PortalContractTests
         using var old = Client(new StubHandler(HttpStatusCode.OK, Fixture("default_scenario.json")), new ManualTime(Builders.Now));
         Assert.Equal(SummaryFailure.PortalOutdated, (await old.ReadAsync(Configured(), CancellationToken.None)).Outcome.Failure);
     }
+
+    // ---- portal 2.2.0: impact, target, extension and updates -----------------------------------------------
+
+    private static PortalSnapshot Full220() =>
+        DevicePayloadParser.Parse(RepoFiles.Read("Jellyfin.Plugin.JellyPortal.Tests/Fixtures/portal-2.2.0/full_scenario.json")).Snapshot!;
+
+    [Fact]
+    public void TheReal220AnswerCarriesImpactTargetExtensionAndUpdates()
+    {
+        var s = Full220();
+        var sonarr = s.Services.Single(x => x.Name == "Sonarr");
+        Assert.Equal(["Radarr"], sonarr.ImpactedBy);
+        Assert.Equal(ServiceStatus.Operational, sonarr.Status);        // its own status is untouched
+        Assert.Empty(s.Services.Single(x => x.Name == "Bazarr").ImpactedBy!);   // impacted, names hidden
+        Assert.Null(s.Services.Single(x => x.Name == "Jellyfin").ImpactedBy);
+        Assert.Null(s.Services.Single(x => x.Name == "Radarr").ImpactedBy);
+
+        var window = s.Maintenance.Single(m => m.Title == "Media VM disk replacement");
+        Assert.Equal("VM: Media", window.Target);
+        Assert.True(window.Extended);
+        Assert.Equal(window.Ends!.Value.AddMinutes(-30), window.OriginalEnds);
+        Assert.Equal(3, window.Updates!.Count);
+        Assert.Equal("Checking the filesystem before bringing the VM back.", window.Updates[0].Message);
+
+        var plain = s.Maintenance.Single(m => m.Title == "Quarterly UPS battery test");
+        Assert.Equal(string.Empty, plain.Target);
+        Assert.False(plain.Extended);
+        Assert.Null(plain.OriginalEnds);
+        Assert.Empty(plain.Updates!);
+    }
+
+    [Fact]
+    public void ImpactIsNeverCountedAsAProblemAndTheServicesKeepTheirOwnStatus()
+    {
+        var s = Full220();
+        var dto = SummaryCalculator.Calculate(s, s.PortalNow, new SummaryOptions(), "", s.PortalNow);
+        Assert.Equal("down", dto.State);
+        // The same answer with the down service healed: the degraded and the impacted ones do not move the icon further.
+        var healed = s with
+        {
+            Services = s.Services.Select(x => x.Status == ServiceStatus.Down ? x with { Status = ServiceStatus.Operational } : x).ToList(),
+            Incidents = [],
+        };
+        var healedDto = SummaryCalculator.Calculate(healed, healed.PortalNow, new SummaryOptions(), "", healed.PortalNow);
+        Assert.Equal("maintenance_ongoing", healedDto.State);
+        var sonarr = healedDto.Services.Single(x => x.Name == "Sonarr");
+        Assert.True(sonarr.Impacted);
+        Assert.Equal("operational", sonarr.Status);
+        Assert.Equal(["Radarr"], sonarr.ImpactedBy);
+        var ongoing = Assert.Single(healedDto.Maintenance.Ongoing);
+        Assert.Equal("VM: Media", ongoing.Target);
+        Assert.NotNull(ongoing.OriginalEnds);
+        Assert.Equal(3, ongoing.Updates.Count);
+    }
+
+    [Fact]
+    public void ImpactOnlyDoesNotMoveTheIconFromOk()
+    {
+        var snapshot = Builders.Snapshot(services: [new PortalService("Sonarr", ServiceStatus.Operational, ["Radarr"]), new PortalService("Bazarr", ServiceStatus.Operational, [])]);
+        Assert.Equal("ok", Builders.Calc(snapshot).State);
+    }
+
+    [Fact]
+    public void TheWorstCaseOf220IsReadWithinTheBoundsTheContractGives()
+    {
+        var body = RepoFiles.Read("Jellyfin.Plugin.JellyPortal.Tests/Fixtures/portal-2.2.0/full_worstcase.json");
+        Assert.True(System.Text.Encoding.UTF8.GetByteCount(body) < PortalClient.MaxBodyBytes);
+        var s = DevicePayloadParser.Parse(body).Snapshot!;
+        Assert.All(s.Maintenance, m => Assert.True(m.Updates!.Count <= 3));
+        Assert.Contains(s.Maintenance, m => m.Updates!.Count == 3 && m.Extended && m.Target.StartsWith("VM: ", StringComparison.Ordinal));
+        Assert.Contains(s.Services, x => x.ImpactedBy is { Count: > 0 and <= 4 });
+        var dto = SummaryCalculator.Calculate(s, s.PortalNow, new SummaryOptions(), "https://portal.example", s.PortalNow);
+        Assert.True(SummaryJson.Serialize(dto).Length < 450_000);
+    }
 }

@@ -25,7 +25,11 @@ public enum ServiceStatus
 /// <summary>One service. The portal leaves out the services the admin excluded from the overall status.</summary>
 /// <param name="Name">Full name, cut by the portal at 64 bytes.</param>
 /// <param name="Status">Its status.</param>
-public sealed record PortalService(string Name, ServiceStatus Status);
+/// <param name="ImpactedBy">
+/// Portal 2.2.0 and later: null when the service is not impacted by a maintenance (or the portal predates the key); a list
+/// when it is, which is empty when the portal hides the names. Display only, never part of a state.
+/// </param>
+public sealed record PortalService(string Name, ServiceStatus Status, IReadOnlyList<string>? ImpactedBy = null);
 
 /// <summary>An open incident.</summary>
 /// <param name="Title">Title.</param>
@@ -34,6 +38,11 @@ public sealed record PortalService(string Name, ServiceStatus Status);
 /// <param name="Services">Names of the services it covers; empty for an incident that covers none.</param>
 public sealed record PortalIncident(string Title, string Status, DateTimeOffset? Since, IReadOnlyList<string> Services);
 
+/// <summary>One note an administrator added to a maintenance window (portal 2.2.0 and later).</summary>
+/// <param name="At">When it was posted, UTC.</param>
+/// <param name="Message">Plain text, never HTML.</param>
+public sealed record PortalMaintenanceUpdate(DateTimeOffset At, string Message);
+
 /// <summary>A maintenance window the portal still lists: in progress, or upcoming.</summary>
 /// <param name="Title">Title.</param>
 /// <param name="Description">Free text, one line.</param>
@@ -41,13 +50,21 @@ public sealed record PortalIncident(string Title, string Status, DateTimeOffset?
 /// <param name="Starts">Start, UTC.</param>
 /// <param name="Ends">End, UTC.</param>
 /// <param name="Services">Names of the services it covers.</param>
+/// <param name="Target">Portal 2.2.0 and later: the public label of what it targets, such as "VM: Media"; empty when none.</param>
+/// <param name="Extended">Portal 2.2.0 and later: the end was moved later after the window was made.</param>
+/// <param name="OriginalEnds">When it was first meant to end, UTC; only meaningful once extended.</param>
+/// <param name="Updates">Portal 2.2.0 and later: the notes on the window, newest first (at most three); empty when there are none.</param>
 public sealed record PortalMaintenance(
     string Title,
     string Description,
     bool MarkedActive,
     DateTimeOffset? Starts,
     DateTimeOffset? Ends,
-    IReadOnlyList<string> Services);
+    IReadOnlyList<string> Services,
+    string Target = "",
+    bool Extended = false,
+    DateTimeOffset? OriginalEnds = null,
+    IReadOnlyList<PortalMaintenanceUpdate>? Updates = null);
 
 /// <summary>An announcement showing right now.</summary>
 /// <param name="Title">Title.</param>
