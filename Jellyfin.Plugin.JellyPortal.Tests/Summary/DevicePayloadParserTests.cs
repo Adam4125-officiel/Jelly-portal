@@ -134,6 +134,202 @@ public class DevicePayloadParserTests
         Assert.Equal("Café serveur \U0001F4A5", Parse(doc).Snapshot!.Services[0].Name);
     }
 
+    // ---- portal 2.2.0: impacted_by, target, extended / original_ends, updates ---------------------------
+
+    private static JsonObject Service(JsonObject doc, int i) => doc["services"]!["items"]![i]!.AsObject();
+
+    private static JsonObject Window(JsonObject doc, int i) => doc["maintenance"]!["items"]![i]!.AsObject();
+
+    [Fact]
+    public void AnOlderPortalsAnswerHasNoImpactNoTargetNoExtensionAndNoUpdates()
+    {
+        var s = Snapshot(Valid);
+        Assert.All(s.Services, x => Assert.Null(x.ImpactedBy));
+        Assert.All(s.Maintenance, m =>
+        {
+            Assert.Equal(string.Empty, m.Target);
+            Assert.False(m.Extended);
+            Assert.Null(m.OriginalEnds);
+            Assert.Empty(m.Updates!);
+        });
+    }
+
+    [Fact]
+    public void ImpactedByIsReadAndAnEmptyListMeansImpactedWithHiddenNames()
+    {
+        var doc = Doc();
+        Service(doc, 3)["impacted_by"] = new JsonArray("Radarr", "Seerr");
+        Service(doc, 4)["impacted_by"] = new JsonArray();
+        var s = Parse(doc).Snapshot!;
+        Assert.Equal(["Radarr", "Seerr"], s.Services[3].ImpactedBy);
+        Assert.NotNull(s.Services[4].ImpactedBy);
+        Assert.Empty(s.Services[4].ImpactedBy!);
+        Assert.Null(s.Services[0].ImpactedBy);
+        Assert.Equal(ServiceStatus.Operational, s.Services[3].Status);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"Radarr\"")]
+    [InlineData("7")]
+    [InlineData("true")]
+    [InlineData("{\"a\":1}")]
+    public void ImpactedByOfTheWrongTypeReadsAsNotImpacted(string raw)
+    {
+        var doc = Doc();
+        Service(doc, 3)["impacted_by"] = JsonNode.Parse(raw);
+        var s = Parse(doc).Snapshot!;
+        Assert.Null(s.Services[3].ImpactedBy);
+        Assert.Equal(5, s.Services.Count);
+    }
+
+    [Fact]
+    public void ImpactedByKeepsOnlyUsableNames()
+    {
+        var doc = Doc();
+        Service(doc, 3)["impacted_by"] = new JsonArray("Radarr", 5, null, "", "   ", new JsonObject(), "Sonarr");
+        Assert.Equal(["Radarr", "Sonarr"], Parse(doc).Snapshot!.Services[3].ImpactedBy);
+    }
+
+    [Fact]
+    public void TargetIsReadTrimmedAndAWrongTypeIsNoTarget()
+    {
+        var doc = Doc();
+        Window(doc, 0)["target"] = "  VM: Media ";
+        Window(doc, 1)["target"] = 12;
+        var s = Parse(doc).Snapshot!;
+        Assert.Equal("VM: Media", s.Maintenance[0].Target);
+        Assert.Equal(string.Empty, s.Maintenance[1].Target);
+        Window(doc, 0)["target"] = null;
+        Assert.Equal(string.Empty, Parse(doc).Snapshot!.Maintenance[0].Target);
+    }
+
+    [Fact]
+    public void ExtendedAndOriginalEndsAreRead()
+    {
+        var doc = Doc();
+        Window(doc, 0)["extended"] = true;
+        Window(doc, 0)["original_ends"] = "2026-10-13T20:00:00Z";
+        var m = Parse(doc).Snapshot!.Maintenance[0];
+        Assert.True(m.Extended);
+        Assert.Equal(new DateTimeOffset(2026, 10, 13, 20, 0, 0, TimeSpan.Zero), m.OriginalEnds);
+    }
+
+    [Theory]
+    [InlineData("\"true\"")]
+    [InlineData("1")]
+    [InlineData("null")]
+    [InlineData("false")]
+    [InlineData("[]")]
+    public void ExtendedThatIsNotTheBooleanTrueIsNotExtended(string raw)
+    {
+        var doc = Doc();
+        Window(doc, 0)["extended"] = JsonNode.Parse(raw);
+        Assert.False(Parse(doc).Snapshot!.Maintenance[0].Extended);
+    }
+
+    [Theory]
+    [InlineData("\"yesterday\"")]
+    [InlineData("\"\"")]
+    [InlineData("12")]
+    [InlineData("null")]
+    public void AnUnreadableOriginalEndsIsNull(string raw)
+    {
+        var doc = Doc();
+        Window(doc, 0)["extended"] = true;
+        Window(doc, 0)["original_ends"] = JsonNode.Parse(raw);
+        var m = Parse(doc).Snapshot!.Maintenance[0];
+        Assert.True(m.Extended);                     // the badge can still show
+        Assert.Null(m.OriginalEnds);
+    }
+
+    [Fact]
+    public void UpdatesAreReadNewestFirstAndAtMostThree()
+    {
+        var doc = Doc();
+        Window(doc, 0)["updates"] = new JsonArray(
+            new JsonObject { ["at"] = "2026-10-13T19:40:00Z", ["message"] = "oldest" },
+            new JsonObject { ["at"] = "2026-10-13T19:55:00Z", ["message"] = "newest" },
+            new JsonObject { ["at"] = "2026-10-13T19:50:00Z", ["message"] = "middle" },
+            new JsonObject { ["at"] = "2026-10-13T19:30:00Z", ["message"] = "dropped" });
+        var u = Parse(doc).Snapshot!.Maintenance[0].Updates!;
+        Assert.Equal(["newest", "middle", "oldest"], u.Select(x => x.Message));
+        Assert.Equal(new DateTimeOffset(2026, 10, 13, 19, 55, 0, TimeSpan.Zero), u[0].At);
+    }
+
+    [Fact]
+    public void UpdateMessagesStayPlainTextWhateverTheyContain()
+    {
+        var doc = Doc();
+        Window(doc, 0)["updates"] = new JsonArray(new JsonObject { ["at"] = "2026-10-13T19:55:00Z", ["message"] = "<b onclick=\"x()\">hi</b> & <script>1</script>" });
+        Assert.Equal("<b onclick=\"x()\">hi</b> & <script>1</script>", Parse(doc).Snapshot!.Maintenance[0].Updates![0].Message);
+    }
+
+    [Fact]
+    public void AnUpdateWithoutAReadableTimeOrTextIsSkipped()
+    {
+        var doc = Doc();
+        Window(doc, 0)["updates"] = new JsonArray(
+            "just text",
+            null,
+            new JsonObject { ["at"] = "2026-10-13T19:55:00Z" },
+            new JsonObject { ["at"] = "2026-10-13T19:55:00Z", ["message"] = "   " },
+            new JsonObject { ["at"] = "soon", ["message"] = "bad time" },
+            new JsonObject { ["message"] = "no time" },
+            new JsonObject { ["at"] = "2026-10-13T19:55:00Z", ["message"] = 42 },
+            new JsonObject { ["at"] = "2026-10-13T19:56:00Z", ["message"] = "good" });
+        var u = Parse(doc).Snapshot!.Maintenance[0].Updates!;
+        Assert.Equal("good", Assert.Single(u).Message);
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("\"none\"")]
+    [InlineData("3")]
+    [InlineData("{}")]
+    [InlineData("[]")]
+    public void UpdatesMissingNullOrOfTheWrongTypeAreAnEmptyList(string raw)
+    {
+        var doc = Doc();
+        Window(doc, 0)["updates"] = JsonNode.Parse(raw);
+        Assert.Empty(Parse(doc).Snapshot!.Maintenance[0].Updates!);
+        Window(doc, 0).Remove("updates");
+        Assert.Empty(Parse(doc).Snapshot!.Maintenance[0].Updates!);
+    }
+
+    [Fact]
+    public void ImpactTargetExtensionAndUpdatesFlowToTheSummary()
+    {
+        var doc = Doc();
+        Service(doc, 3)["impacted_by"] = new JsonArray("Seerr");
+        Service(doc, 4)["impacted_by"] = new JsonArray();
+        Window(doc, 0)["target"] = "VM: Media";
+        Window(doc, 0)["extended"] = true;
+        Window(doc, 0)["original_ends"] = "2026-10-13T20:00:00Z";
+        Window(doc, 0)["updates"] = new JsonArray(new JsonObject { ["at"] = "2026-10-13T19:55:00Z", ["message"] = "Halfway." });
+        var s = Parse(doc).Snapshot!;
+        var dto = Builders.Calc(s);
+        Assert.True(dto.Services.Single(x => x.Name == "Jellyfin").Impacted);
+        Assert.Equal(["Seerr"], dto.Services.Single(x => x.Name == "Jellyfin").ImpactedBy);
+        Assert.True(dto.Services.Single(x => x.Name == "Seerr").Impacted);
+        Assert.Empty(dto.Services.Single(x => x.Name == "Seerr").ImpactedBy);
+        Assert.False(dto.Services.Single(x => x.Name == "Sonarr").Impacted);
+        var window = dto.Maintenance.Ongoing.Single();
+        Assert.Equal("VM: Media", window.Target);
+        Assert.True(window.Extended);
+        Assert.Equal("2026-10-13T20:00:00Z", window.OriginalEnds);
+        Assert.Equal("Halfway.", Assert.Single(window.Updates).Message);
+        Assert.Equal("2026-10-13T19:55:00Z", window.Updates[0].At);
+    }
+
+    [Fact]
+    public void TheOriginalEndIsNotSentWhenTheWindowWasNotExtended()
+    {
+        var doc = Doc();
+        Window(doc, 0)["original_ends"] = "2026-10-13T20:00:00Z";
+        Assert.Null(Builders.Calc(Parse(doc).Snapshot!).Maintenance.Ongoing.Single().OriginalEnds);
+    }
+
     // ---- answers that cannot be used --------------------------------------------------------------------
 
     [Fact]

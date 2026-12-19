@@ -62,6 +62,12 @@ public static class SummaryCalculator
                 Services = window.Services,
                 Priority = IsPriority(window.Services),
                 InWindow = inWindow,
+                Target = window.Target,
+                Extended = window.Extended,
+                OriginalEnds = window.Extended && window.OriginalEnds is { } original ? PortalTime.Format(original) : null,
+                Updates = (window.Updates ?? [])
+                    .Select(u => new MaintenanceUpdateDto { At = PortalTime.Format(u.At), Message = u.Message })
+                    .ToList(),
             };
             (isOngoing ? ongoing : upcoming).Add((item, Counts(window.Services)));
         }
@@ -97,7 +103,14 @@ public static class SummaryCalculator
             Language = Languages.Normalize(language),
             Portal = new PortalInfoDto { Name = snapshot.SiteName, Url = LinkOrNull(publicUrl), FetchedAt = PortalTime.Format(fetchedAt) },
             Services = snapshot.Services
-                .Select(s => new ServiceDto { Name = s.Name, Status = StatusName(s.Status), Priority = priority.Contains(s.Name) })
+                .Select(s => new ServiceDto
+                {
+                    Name = s.Name,
+                    Status = StatusName(s.Status),
+                    Priority = priority.Contains(s.Name),
+                    Impacted = s.ImpactedBy is not null,
+                    ImpactedBy = s.ImpactedBy ?? [],
+                })
                 .ToList(),
             Incidents = openIncidents.Select(i => i.Dto).ToList(),
             Maintenance = new MaintenanceDto

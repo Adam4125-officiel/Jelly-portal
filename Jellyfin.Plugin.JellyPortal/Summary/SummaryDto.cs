@@ -91,6 +91,17 @@ public sealed class ServiceDto
     /// <summary>Gets a value indicating whether the admin listed it as a priority service.</summary>
     [JsonPropertyName("priority")]
     public bool Priority { get; init; }
+
+    /// <summary>
+    /// Gets a value indicating whether a maintenance may disrupt it (portal 2.2.0 and later; false on an older portal).
+    /// Display only: it never changes <see cref="Status"/> or the icon's state.
+    /// </summary>
+    [JsonPropertyName("impacted")]
+    public bool Impacted { get; init; }
+
+    /// <summary>Gets what is in maintenance, as the portal names it; empty when the portal hides the names or the service is not impacted.</summary>
+    [JsonPropertyName("impactedBy")]
+    public IReadOnlyList<string> ImpactedBy { get; init; } = [];
 }
 
 /// <summary>An open incident.</summary>
@@ -159,6 +170,34 @@ public sealed class MaintenanceItemDto
     /// <summary>Gets a value indicating whether an upcoming window starts inside the configured window (always false for an ongoing one).</summary>
     [JsonPropertyName("inWindow")]
     public bool InWindow { get; init; }
+
+    /// <summary>Gets the public label of what the window targets, such as "VM: Media"; empty when none (always empty on a portal before 2.2.0).</summary>
+    [JsonPropertyName("target")]
+    public string Target { get; init; } = string.Empty;
+
+    /// <summary>Gets a value indicating whether the end was moved later after the window was made.</summary>
+    [JsonPropertyName("extended")]
+    public bool Extended { get; init; }
+
+    /// <summary>Gets when the window was first meant to end, or null.</summary>
+    [JsonPropertyName("originalEnds")]
+    public string? OriginalEnds { get; init; }
+
+    /// <summary>Gets the notes added to the window, newest first, at most three. Plain text.</summary>
+    [JsonPropertyName("updates")]
+    public IReadOnlyList<MaintenanceUpdateDto> Updates { get; init; } = [];
+}
+
+/// <summary>One note on a maintenance window.</summary>
+public sealed class MaintenanceUpdateDto
+{
+    /// <summary>Gets when it was posted.</summary>
+    [JsonPropertyName("at")]
+    public string At { get; init; } = string.Empty;
+
+    /// <summary>Gets the text: plain, never HTML.</summary>
+    [JsonPropertyName("message")]
+    public string Message { get; init; } = string.Empty;
 }
 
 /// <summary>An announcement.</summary>

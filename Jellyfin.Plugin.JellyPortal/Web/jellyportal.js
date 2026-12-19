@@ -81,6 +81,11 @@
         tag_pinned: 'Pinned',
         meta_in_progress: 'in progress',
         meta_until: 'until {0}',
+        meta_on: 'on {0}',
+        meta_originally: 'originally until {0}',
+        tag_extended: 'Extended',
+        impact_by: 'May be disrupted: maintenance on {0}',
+        impact_generic: 'May be disrupted by maintenance',
         fold_show: 'Show the {0} operational services',
         fold_hide: 'Hide the {0} operational services',
         link_open: 'Open the status portal',
@@ -137,6 +142,11 @@
         tag_pinned: 'Épinglée',
         meta_in_progress: 'en cours',
         meta_until: 'jusqu’à {0}',
+        meta_on: 'sur {0}',
+        meta_originally: 'initialement jusqu’à {0}',
+        tag_extended: 'Prolongée',
+        impact_by: 'Perturbation possible : maintenance sur {0}',
+        impact_generic: 'Perturbation possible (maintenance)',
         fold_show: 'Afficher les {0} services opérationnels',
         fold_hide: 'Masquer les {0} services opérationnels',
         link_open: 'Ouvrir le status portal',
@@ -255,6 +265,20 @@
         return formatWhen(endIso, nowMs, timeZone, lang);
     }
 
+    /**
+     * The line under a service that a maintenance may disrupt (portal 2.2.0 and later): the names the portal gave, or the
+     * generic sentence when it hid them. Anything that is not a non-empty list of non-empty strings is "no names".
+     */
+    function impactText(names, lang) {
+        var list = Array.isArray(names) ? names.filter(function (n) { return typeof n === 'string' && n.trim() !== ''; }) : [];
+        return list.length ? text(lang, 'impact_by', [list.join(', ')]) : text(lang, 'impact_generic');
+    }
+
+    /** A note on a maintenance window: "today at 20:15", or '' when its time cannot be read. */
+    function updateWhen(update, nowMs, timeZone, lang) {
+        return update && typeof update.at === 'string' ? formatWhen(update.at, nowMs, timeZone, lang) : '';
+    }
+
     function stateTitle(state, lang) { return text(lang, TEXT_EN['state_' + state] !== undefined ? 'state_' + state : 'state_unknown'); }
     function reasonText(reason, lang) { return text(lang, TEXT_EN['reason_' + reason] !== undefined ? 'reason_' + reason : 'reason_bad_response'); }
     function statusLabel(status, lang) { return text(lang, TEXT_EN['status_' + status] !== undefined ? 'status_' + status : 'status_unknown'); }
@@ -300,7 +324,7 @@
 
     var pure = {
         parseUtc: parseUtc, clockSkew: clockSkew, pollDelayMs: pollDelayMs, duration: duration, inFuture: inFuture,
-        sinceAgo: sinceAgo, endsIn: endsIn, formatWhen: formatWhen, formatUntil: formatUntil, stateTitle: stateTitle, reasonText: reasonText,
+        sinceAgo: sinceAgo, endsIn: endsIn, impactText: impactText, updateWhen: updateWhen, formatWhen: formatWhen, formatUntil: formatUntil, stateTitle: stateTitle, reasonText: reasonText,
         statusLabel: statusLabel, incidentLabel: incidentLabel, safePortalUrl: safePortalUrl, placeBubble: placeBubble, isPlayerRoute: isPlayerRoute,
         resolveLanguage: resolveLanguage, localeOf: localeOf, text: text, TEXT_EN: TEXT_EN, TEXT_FR: TEXT_FR,
         REASONS: Object.keys(TEXT_EN).filter(function (k) { return k.indexOf('reason_') === 0; }).map(function (k) { return k.slice(7); }),
@@ -538,6 +562,12 @@
         row.appendChild(el('span', 'jellyportal-name', service.name));
         if (service.priority) { row.appendChild(el('span', 'jellyportal-tag', text(L, 'tag_priority'))); }
         if (service.status !== 'operational') { row.appendChild(el('span', 'jellyportal-status', statusLabel(service.status, L))); }
+        // Portal 2.2.0 and later: a maintenance may disrupt it. An extra line in its own colour; the dot above is
+        // still its real status, and nothing here feeds the icon or a count.
+        if (service.impacted === true) {
+            row.classList.add('jellyportal-impacted');
+            row.appendChild(el('span', 'jellyportal-impact', impactText(service.impactedBy, L)));
+        }
         return row;
     }
 
@@ -561,18 +591,40 @@
         var title = el('div', 'jellyportal-title');
         title.appendChild(document.createTextNode(item.title));
         if (item.priority) { title.appendChild(el('span', 'jellyportal-tag', text(L, 'tag_priority'))); }
+        if (item.extended === true) { title.appendChild(el('span', 'jellyportal-tag jellyportal-tag-extended', text(L, 'tag_extended'))); }
         row.appendChild(title);
         var start = parseUtc(item.startsAt);
         var end = parseUtc(item.endsAt);
+        // Portal 2.2.0 and later: what the window is about ("VM: Media"), shown with the window, not on a line of its own.
+        var onTarget = typeof item.target === 'string' && item.target !== '' ? text(L, 'meta_on', [item.target]) : '';
         if (ongoing) {
-            row.appendChild(el('div', 'jellyportal-meta', isNaN(end) ? text(L, 'meta_in_progress') : endsIn(end - now, L) + ' (' + formatWhen(item.endsAt, now, undefined, L) + ')'));
+            var left = isNaN(end) ? text(L, 'meta_in_progress') : endsIn(end - now, L) + ' (' + formatWhen(item.endsAt, now, undefined, L) + ')';
+            row.appendChild(el('div', 'jellyportal-meta', onTarget ? left + ' · ' + onTarget : left));
         } else {
             var when = isNaN(start) ? '' : formatWhen(item.startsAt, now, undefined, L) + ' · ' + inFuture(start - now, L);
-            row.appendChild(el('div', 'jellyportal-meta', when));
+            if (onTarget) { when = when ? when + ' · ' + onTarget : onTarget; }
+            if (when) { row.appendChild(el('div', 'jellyportal-meta', when)); }
             if (!isNaN(end)) { row.appendChild(el('div', 'jellyportal-meta', text(L, 'meta_until', [formatUntil(item.endsAt, item.startsAt, now, undefined, L)]))); }
+        }
+        var originally = item.extended === true ? parseUtc(item.originalEnds) : NaN;
+        if (!isNaN(originally)) {
+            row.appendChild(el('div', 'jellyportal-meta', text(L, 'meta_originally', [formatUntil(item.originalEnds, item.startsAt, now, undefined, L)])));
         }
         if (item.services.length) { row.appendChild(el('div', 'jellyportal-meta', listOfServices(item.services))); }
         if (item.description) { row.appendChild(el('div', 'jellyportal-text', item.description)); }
+        // Portal 2.2.0 and later: the notes added while it runs, newest first, plain text (textContent only).
+        var notes = Array.isArray(item.updates) ? item.updates.filter(function (u) { return u && typeof u.message === 'string' && u.message !== ''; }) : [];
+        if (notes.length) {
+            var timeline = el('div', 'jellyportal-updates');
+            notes.slice(0, 3).forEach(function (u) {
+                var line = el('div', 'jellyportal-update');
+                var when = updateWhen(u, now, undefined, L);
+                if (when) { line.appendChild(el('span', 'jellyportal-update-time', when)); }
+                line.appendChild(el('span', 'jellyportal-update-text', u.message));
+                timeline.appendChild(line);
+            });
+            row.appendChild(timeline);
+        }
         return row;
     }
 
@@ -618,12 +670,12 @@
             }
             if (others.length) {
                 box.appendChild(section(text(L, down.length ? 'h_other_services' : 'h_services'), others.length));
-                var healthy = others.filter(function (s) { return s.status === 'operational'; });
+                var healthy = others.filter(function (s) { return s.status === 'operational' && s.impacted !== true; });
                 // Folded only when other sections compete for the room: with nothing else to show, the whole list is the answer.
                 var competing = summary.incidents.length + summary.maintenance.ongoing.length + summary.maintenance.upcoming.length + summary.announcements.length > 0;
                 var foldable = healthy.length > COLLAPSE_ABOVE && competing;
                 var folded = foldable && !model.showHealthy;
-                others.forEach(function (s) { if (!(folded && s.status === 'operational')) { box.appendChild(serviceRow(s)); } });
+                others.forEach(function (s) { if (!(folded && s.status === 'operational' && s.impacted !== true)) { box.appendChild(serviceRow(s)); } });
                 if (foldable) {
                     var toggleRow = el('button', 'jellyportal-fold', text(L, model.showHealthy ? 'fold_hide' : 'fold_show', [healthy.length]));
                     toggleRow.type = 'button';

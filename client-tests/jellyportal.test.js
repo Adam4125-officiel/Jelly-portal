@@ -232,6 +232,25 @@ test('an end is just a time the same day as the start, and the full wording when
     assert.equal(c.formatUntil('2026-10-13T21:00:00Z', 'garbage', now, PARIS, 'fr'), 'aujourd\u2019hui \u00e0 23:00');
 });
 
+// ---- portal 2.2.0: impact and maintenance notes ------------------------------------------------------------------
+
+test('a service that a maintenance may disrupt says so, with the names when the portal gave them', () => {
+    assert.equal(c.impactText(['Radarr'], 'en'), 'May be disrupted: maintenance on Radarr');
+    assert.equal(c.impactText(['Radarr', 'VM: Media'], 'en'), 'May be disrupted: maintenance on Radarr, VM: Media');
+    assert.equal(c.impactText(['Radarr'], 'fr'), 'Perturbation possible : maintenance sur Radarr');
+    for (const none of [[], undefined, null, 'Radarr', 7, {}, ['', '   ', 3, null]]) {
+        assert.equal(c.impactText(none, 'en'), 'May be disrupted by maintenance', JSON.stringify(none));
+        assert.equal(c.impactText(none, 'fr'), 'Perturbation possible (maintenance)', JSON.stringify(none));
+    }
+});
+
+test('a note on a maintenance window is dated in the viewer’s time zone and a bad time gives nothing', () => {
+    const now = at('2026-10-13T20:00:00Z');
+    assert.equal(c.updateWhen({ at: '2026-10-13T19:15:00Z', message: 'x' }, now, PARIS, 'en'), 'today at 21:15');
+    assert.equal(c.updateWhen({ at: '2026-10-13T19:15:00Z', message: 'x' }, now, PARIS, 'fr'), 'aujourd\u2019hui \u00e0 21:15');
+    for (const bad of [{ at: 'soon' }, { at: 5 }, {}, null, undefined]) { assert.equal(c.updateWhen(bad, now, PARIS, 'en'), ''); }
+});
+
 // ---- the two languages ---------------------------------------------------------------------------------------------
 
 test('English and French have exactly the same sentences, with the same placeholders and nothing empty', () => {

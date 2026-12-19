@@ -331,6 +331,20 @@ merges himself**; nothing is merged there without his word. It has its own stric
   there), with it the limits are generous but bounded, services of incidents and windows come as name
   arrays and windows carry their description. The answer says `"detail":"full"` so a plugin can tell a
   portal that honoured it from an older one.
+- **Portal 2.2.0 adds three optional things to the `detail=full` answer** (the request URL is unchanged; `impact=1` is
+  NOT needed in full mode and the plugin never sends it). Every key is optional and the parser tolerates each one missing,
+  null or of the wrong type (an older portal, 1.12.0 to 2.1.x, sends none of them and must read exactly as before):
+  a service item may carry `"impacted_by":[names]` (present only when the service is impacted by a maintenance; `[]` when
+  the portal hides the names because the service does not publish its dependencies); a maintenance item may carry
+  `"target"` (public label such as `VM: Media`), `"extended":true` + `"original_ends"` (ISO UTC), and always has
+  `"updates":[{"at","message"}]` (newest first, at most 3, plain text). The parser keeps `ImpactedBy` as null (not impacted)
+  versus a list (impacted, possibly with no names); the summary carries `impacted` + `impactedBy` per service and
+  `target`, `extended`, `originalEnds`, `updates` per window, always present. **Impact is display only**: it never changes a
+  service's status, the icon's state or any count (a test pins it), and an impacted healthy service is never folded away.
+  Its colour is pink (`--jellyportal-impact`, `#f48fb1`), distinct from violet (maintenance), orange (degraded), red,
+  blue and green. Messages are rendered with `textContent` only. Fixtures for it: `Fixtures/portal-2.2.0/`, captured from
+  the portal's own route; the fake portal's scenarios `impact`, `maintenance_details` and `details_busy` serve the new
+  keys, and every other scenario is what an older portal sends.
 - The fixtures in `Jellyfin.Plugin.JellyPortal.Tests/Fixtures/` are real answers produced by the
   portal's own code; the fake portal in `dev/` must keep honouring exactly that contract.
 
@@ -420,6 +434,11 @@ commit `837d77d`, **not on `main`'s head** (two docs/test commits came after; th
 commit that carries no RC tag). The stable build is code-identical to rc.2 and went through the same checks again (installed from
 a catalog with only the stable repository: it offers `0.1.0.100` alone; 338 bubble checks and the playback check in Modern and
 Legacy passed). All PRs (#1-#11) are merged. The owner can stay on the unstable repository, which offers stables too.
+
+**Portal 2.2.0 details (branch `feat/maintenance-details`, PR open, not released):** impacted services, maintenance target,
+"Extended" badge and notes, see *The status portal side*. They need Status Portal >= 2.2.0 and degrade cleanly before it
+(older portal: no key, no line). Release order: portal 2.2.0 first, then this plugin as the next minor RC (`v0.2.0-rc.1`);
+the owner tags. Never verified against a real 2.2.0 portal running at the owner's, only its real route in a test client.
 
 **The portal side is done:** Status Portal **`v1.12.0` is stable** (the owner asked for it on 2026-10-14; PR #29 merged, tag and
 release cut from that repository). The plugin needs >= 1.12.0 (`detail=full`).

@@ -2,7 +2,8 @@
 """A stand-in for the Status Portal's display-device API, for developing and testing the plugin.
 
 It answers `GET /api/device/summary` exactly as the real portal (1.12.0, `detail=full`) does, for the one
-request the plugin makes, and it is deliberately STRICT about that request: the key must be in the
+request the plugin makes (the scenarios `impact`, `maintenance_details` and `details_busy` add what portal 2.2.0
+sends on top: `impacted_by` on a service, and `target`, `extended` + `original_ends` and `updates` on a window), and it is deliberately STRICT about that request: the key must be in the
 `X-Api-Key` header, and the query must be exactly
     sections=services,incidents,maintenance,announcements&services=all&detail=full
 Anything else, `resources`, `vms` or `jellyfin` above all, is answered with a loud 400, because the plugin
@@ -52,13 +53,24 @@ def cut(text: str, limit: int = NAME_BYTES) -> str:
     return raw[: limit - 3].decode("utf-8", errors="ignore").rstrip() + "..."
 
 
-def window(now, title, *, services, starts_in, lasts, description="", active=None):
+def window(now, title, *, services, starts_in, lasts, description="", active=None, target=None, extended_by=None,
+           updates=None):
+    """`target`, `extended_by` (a timedelta) and `updates` ([(ago, message)], newest first) are the portal 2.2.0
+    keys: with none of them given the window is what 1.12.0 sends. In 2.2.0 `updates` is always there."""
     starts = now + starts_in
     ends = starts + lasts
     is_active = (starts <= now < ends) if active is None else active
-    return {"title": cut(title, 120), "state": "active" if is_active else "upcoming",
+    item = {"title": cut(title, 120), "state": "active" if is_active else "upcoming",
             "services": cut(", ".join(services), 120), "starts": iso(starts), "ends": iso(ends),
             "service_names": [cut(s) for s in services][:16], "description": cut(description, 400)}
+    if target is not None:
+        item["target"] = cut(target)
+    if extended_by is not None:
+        item["extended"] = True
+        item["original_ends"] = iso(ends - extended_by)
+    if target is not None or extended_by is not None or updates is not None:
+        item["updates"] = [{"at": iso(now - ago), "message": cut(message, 200)} for ago, message in (updates or [])][:3]
+    return item
 
 
 def incident(now, title, *, services=(), status="investigating", ago=timedelta(minutes=25)):
@@ -71,11 +83,13 @@ def announcement(title, text, kind="info", pinned=False):
 
 
 def scenario_parts(name: str, now: datetime):
-    """(services, incidents, windows, announcements) for a scenario; services are (name, status, ms)."""
+    """(services, incidents, windows, announcements, impact) for a scenario; services are (name, status, ms), and
+    `impact` maps a service name to its `impacted_by` list (empty: impacted, names hidden by the portal)."""
     services = [list(s) for s in BASE_SERVICES]
     incidents: list = []
     windows: list = []
     announcements: list = []
+    impact: dict = {}
 
     def set_status(service, status):
         for s in services:
@@ -115,6 +129,30 @@ def scenario_parts(name: str, now: datetime):
         announcements += [announcement("Movie night", "Friday at 8pm, bring snacks.", "info", True),
                           announcement("Heads up", "The upload limit changes next week.", "warning"),
                           announcement("It worked!", "Backups are green again.", "success")]
+    elif name in ("impact", "maintenance_details", "details_busy"):
+        # Radarr is in maintenance, on a machine; Sonarr depends on it and publishes that, Seerr depends on it and does not.
+        # The window carries what 2.2.0 adds: a target, an extension and notes (always present, possibly empty).
+        set_status("Radarr", "maintenance")
+        if name != "maintenance_details":
+            impact["Sonarr"] = ["Radarr"]
+            impact["Seerr"] = []
+        if name != "impact":
+            windows.append(window(
+                now, "Media VM disk replacement", services=["Radarr"], starts_in=-40 * m, lasts=h + 30 * m,
+                description="Streaming stops for a while.", target="VM: Media", extended_by=30 * m,
+                updates=[(5 * m, "Checking the filesystem before bringing the VM back."), (35 * m, "Rebuild at 80 percent."),
+                         (70 * m, "Disk swapped, rebuilding the array.")]))
+        else:
+            windows.append(window(now, "Radarr upgrade", services=["Radarr"], starts_in=-10 * m, lasts=h, updates=[],
+                                  target="Host"))
+        if name == "details_busy":
+            set_status("Nextcloud", "down")
+            incidents.append(incident(now, "Nextcloud is unreachable", services=["Nextcloud"], ago=20 * m))
+            windows.append(window(now, "UPS battery test", services=["NAS"], starts_in=5 * h, lasts=h, updates=[],
+                                  target="Host"))
+            windows.append(window(now, "Router firmware", services=["NAS"], starts_in=timedelta(days=2), lasts=h,
+                                  updates=[]))
+            impact["Jellyfin"] = ["Radarr", "VM: Media"]
     elif name == "busy":
         for s, status in (("Nextcloud", "down"), ("Sonarr", "degraded"), ("Radarr", "slow"), ("NAS", "maintenance")):
             set_status(s, status)
@@ -132,11 +170,14 @@ def scenario_parts(name: str, now: datetime):
                           announcement("Resolved", "Everything is back.", "success")]
     else:
         raise KeyError(name)
-    return [tuple(s) for s in services], incidents, windows, announcements
+    return [tuple(s) for s in services], incidents, windows, announcements, impact
 
 
+# What portal 2.2.0 sends on top of 1.12.0; the other scenarios are what 1.12.0 to 2.1.x send, which is how an older
+# portal is tried.
+DETAIL_SCENARIOS = ("impact", "maintenance_details", "details_busy")
 OK_SCENARIOS = ("ok", "slow", "down", "degraded", "incident_only", "maintenance_ongoing", "manual_maintenance",
-                "maintenance_soon", "maintenance_far", "muted_window", "announcements", "busy")
+                "maintenance_soon", "maintenance_far", "muted_window", "announcements", "busy") + DETAIL_SCENARIOS
 FAILURE_SCENARIOS = ("timeout", "disabled", "bad_key", "outdated", "bad_json", "bad_gateway", "slow_answer")
 ALL_SCENARIOS = OK_SCENARIOS + FAILURE_SCENARIOS
 
@@ -144,7 +185,7 @@ ALL_SCENARIOS = OK_SCENARIOS + FAILURE_SCENARIOS
 def build(name: str, now: datetime | None = None, *, full: bool = True) -> dict:
     """The device API answer for a scenario. `full=False` is what a portal older than 1.12.0 would send."""
     now = now or datetime.now(timezone.utc)
-    services, incidents, windows, announcements = scenario_parts(name, now)
+    services, incidents, windows, announcements, impact = scenario_parts(name, now)
     ordered = sorted(services, key=lambda s: RANK[s[1]])
     counts = {k: sum(1 for s in services if s[1] == k) for k in COUNT_ORDER}
     items = []
@@ -152,6 +193,8 @@ def build(name: str, now: datetime | None = None, *, full: bool = True) -> dict:
         item = {"name": cut(svc_name), "status": status}
         if ms is not None and status in ("operational", "slow"):
             item["ms"] = ms
+        if svc_name in impact:
+            item["impacted_by"] = [cut(n) for n in impact[svc_name]][:4]
         items.append(item)
     body = {"v": 1, "now": iso(now), "site": "Dev Portal", "overall": "operational"}
     if full:
@@ -162,12 +205,16 @@ def build(name: str, now: datetime | None = None, *, full: bool = True) -> dict:
                            "upcoming": sum(1 for w in windows if w["state"] == "upcoming"), "items": windows}
     body["announcements"] = {"count": len(announcements), "items": announcements}
     if not full:  # the screen-sized form: no arrays, no descriptions, strings cut short
+        for svc in body["services"]["items"]:
+            svc.pop("impacted_by", None)
         for i in body["incidents"]["items"]:
             i.pop("service_names", None)
             i["services"] = cut(i["services"], 32)
         for w in body["maintenance"]["items"]:
             w.pop("service_names", None)
             w.pop("description", None)
+            for key in ("target", "extended", "original_ends", "updates"):
+                w.pop(key, None)
             w["services"] = cut(w["services"], 32)
     return body
 

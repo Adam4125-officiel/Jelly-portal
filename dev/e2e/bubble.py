@@ -5,6 +5,7 @@ Needs: dev/jellyfin.sh up, dev/dev.sh, the fake portal on 172.17.0.1:8099, a pol
 (`dev/jf.py configure --cache 5 --poll 10`). Usage: bubble.py [scenario ...]   (default: all)
 """
 import json
+import os
 import sys
 import time
 import urllib.request
@@ -23,6 +24,8 @@ EXPECTED = {
     "maintenance_ongoing": "maintenance_ongoing", "manual_maintenance": "maintenance_ongoing",
     "maintenance_soon": "maintenance_soon", "maintenance_far": "ok", "muted_window": "ok",
     "announcements": "ok", "busy": "down",
+    # portal 2.2.0 details: impact is display only, so the state is the one the real statuses give
+    "impact": "maintenance_ongoing", "maintenance_details": "maintenance_ongoing", "details_busy": "down",
     "disabled": "unknown", "bad_key": "unknown", "outdated": "unknown", "bad_gateway": "unknown",
 }
 # fragments the open bubble must contain for a scenario, in the language of the run (JP_LANG, English by default)
@@ -38,6 +41,11 @@ TEXTS = {
         "maintenance_far": ["Upcoming maintenance", "Router firmware", "in 2 d"],
         "announcements": ["Announcements", "Movie night", "Pinned", "Heads up", "It worked!"],
         "slow": ["Radarr", "Slow"],
+        "impact": ["Maintenance in progress", "May be disrupted: maintenance on Radarr", "May be disrupted by maintenance"],
+        "maintenance_details": ["Maintenance in progress", "Media VM disk replacement", "on VM: Media", "Extended", "originally until",
+                                "Checking the filesystem before bringing the VM back.", "Rebuild at 80 percent.", "Disk swapped, rebuilding the array."],
+        "details_busy": ["Ongoing incidents", "Maintenance in progress", "Upcoming maintenance", "Extended", "on VM: Media", "on Host",
+                         "May be disrupted: maintenance on Radarr, VM: Media", "May be disrupted by maintenance", "Rebuild at 80 percent."],
         "busy": ["Ongoing incidents", "Maintenance in progress", "Upcoming maintenance", "Announcements", "NAS disk replacement"],
         "disabled": ["Status unavailable", "switched off"],
         "bad_key": ["Status unavailable", "refuses the configured API key"],
@@ -55,6 +63,11 @@ TEXTS = {
         "maintenance_far": ["Maintenances \u00e0 venir", "Router firmware", "dans 2 j"],
         "announcements": ["Annonces", "Movie night", "\u00c9pingl\u00e9e", "Heads up", "It worked!"],
         "slow": ["Radarr", "Lent"],
+        "impact": ["Maintenance en cours", "Perturbation possible : maintenance sur Radarr", "Perturbation possible (maintenance)"],
+        "maintenance_details": ["Maintenance en cours", "Media VM disk replacement", "sur VM: Media", "Prolong\u00e9e", "initialement jusqu\u2019\u00e0",
+                                "Checking the filesystem before bringing the VM back.", "Rebuild at 80 percent.", "Disk swapped, rebuilding the array."],
+        "details_busy": ["Incidents en cours", "Maintenance en cours", "Maintenances \u00e0 venir", "Prolong\u00e9e", "sur VM: Media", "sur Host",
+                         "Perturbation possible : maintenance sur Radarr, VM: Media", "Perturbation possible (maintenance)", "Rebuild at 80 percent."],
         "busy": ["Incidents en cours", "Maintenance en cours", "Maintenances \u00e0 venir", "Annonces", "NAS disk replacement"],
         "disabled": ["\u00c9tat indisponible", "d\u00e9sactiv\u00e9e"],
         "bad_key": ["\u00c9tat indisponible", "refuse la cl\u00e9 API"],
@@ -72,6 +85,9 @@ COMBOS = [  # (name, layout in localStorage, viewport)
     ("modern-phone", "modern", {"width": 390, "height": 844}),
     ("legacy-phone", "mobile-legacy", {"width": 390, "height": 844}),
 ]
+# JP_COMBOS=modern-desktop,legacy-desktop runs only those (a small VM cannot always keep four logged-in pages alive).
+if os.environ.get("JP_COMBOS"):
+    COMBOS = [c for c in COMBOS if c[0] in os.environ["JP_COMBOS"].split(",")]
 failures: list[str] = []
 passes = 0
 
@@ -175,6 +191,28 @@ def run_case(page, rec, combo, name, vw, vh, sc, folder):
     body = page.text_content(".jellyportal-bubble")   # the DOM text: inner_text would apply the headings' uppercase
     for fragment in TEXT.get(sc, []):
         check(fragment in body, f"{tag} the bubble says \"{fragment}\"")
+    # Portal 2.2.0 details. An older portal's scenarios must show none of it: no line, no badge, no empty timeline.
+    impact_lines = page.locator(".jellyportal-impact").count()
+    notes = page.locator(".jellyportal-updates").count()
+    extended = page.locator(".jellyportal-tag-extended").count()
+    if sc in ("impact", "details_busy"):
+        check(impact_lines == (2 if sc == "impact" else 3), f"{tag} the impacted services have their line ({impact_lines})")
+        line_colour = page.evaluate(COLOR, ".jellyportal-impact")
+        check(rgb(line_colour)[:3] == [244.0, 143.0, 177.0], f"{tag} the impact line has its own pink colour ({line_colour})")
+        maint_colour = page.evaluate("() => getComputedStyle(document.querySelector('.jellyportal-dot[data-status=maintenance]')).backgroundColor")
+        check(rgb(maint_colour)[:3] != rgb(line_colour)[:3], f"{tag} the impact colour differs from the maintenance colour ({maint_colour})")
+        dot_of_impacted = page.evaluate("() => getComputedStyle(document.querySelector('.jellyportal-impacted .jellyportal-dot')).backgroundColor")
+        check(rgb(dot_of_impacted)[:3] != rgb(line_colour)[:3], f"{tag} the impacted service keeps the dot of its own status ({dot_of_impacted})")
+    else:
+        check(impact_lines == 0, f"{tag} no impact line without the 2.2.0 keys ({impact_lines})")
+    if sc in ("maintenance_details", "details_busy"):
+        check(notes == 1 and extended == 1, f"{tag} one timeline and one Extended badge ({notes}, {extended})")
+        check(page.locator(".jellyportal-update").count() == 3, f"{tag} three notes listed")
+    elif sc != "impact":
+        check(notes == 0 and extended == 0, f"{tag} no timeline and no badge without the 2.2.0 keys ({notes}, {extended})")
+    if sc in ("impact", "maintenance_details", "details_busy"):
+        empty = page.evaluate("() => [...document.querySelectorAll('.jellyportal-heading > span:first-child')].filter(e => !e.textContent.trim()).length")
+        check(empty == 0, f"{tag} no empty heading ({empty})")
     if sc == "maintenance_soon":
         check(SAME_DAY not in body and UNTIL in body, f"{tag} the end of a same-day maintenance is just a time ({UNTIL.strip()} 04:19, not {SAME_DAY} at 04:19)")
     if sc in ("down", "busy"):

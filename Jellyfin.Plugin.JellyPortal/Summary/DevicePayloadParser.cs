@@ -30,6 +30,9 @@ public static class DevicePayloadParser
     /// <summary>The schema version of the portal answer this reads.</summary>
     public const int SupportedVersion = 1;
 
+    /// <summary>The portal sends at most this many notes per window; this is the same bound, kept in case it does not.</summary>
+    public const int MaxUpdates = 3;
+
     /// <summary>Parses a portal answer.</summary>
     /// <param name="json">The response body.</param>
     /// <returns>A snapshot, or the reason the body cannot be used.</returns>
@@ -71,7 +74,7 @@ public static class DevicePayloadParser
         }
 
         var services = Items(servicesSection)
-            .Select(item => new PortalService(Str(item, "name"), Status(Str(item, "status"))))
+            .Select(item => new PortalService(Str(item, "name"), Status(Str(item, "status")), ImpactedBy(item)))
             .Where(service => service.Name.Length > 0)
             .ToList();
 
@@ -90,7 +93,11 @@ public static class DevicePayloadParser
                 Str(item, "state") == "active",
                 PortalTime.Parse(Str(item, "starts")),
                 PortalTime.Parse(Str(item, "ends")),
-                Names(item, "service_names")))
+                Names(item, "service_names"),
+                Str(item, "target").Trim(),
+                Bool(item, "extended"),
+                PortalTime.Parse(Str(item, "original_ends")),
+                Updates(item)))
             .ToList();
 
         var announcements = Items(announcementsSection)
@@ -127,6 +134,33 @@ public static class DevicePayloadParser
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Portal 2.2.0's <c>impacted_by</c>: null unless the key is an array (absent, null or any other type reads as "not
+    /// impacted", exactly what an older portal says); an array, even an empty one, means impacted.
+    /// </summary>
+    private static List<string>? ImpactedBy(JsonElement item) =>
+        item.TryGetProperty("impacted_by", out var value) && value.ValueKind == JsonValueKind.Array ? Names(item, "impacted_by") : null;
+
+    /// <summary>Portal 2.2.0's <c>updates</c>: newest first, at most <see cref="MaxUpdates"/>; an entry without a readable time or text is skipped.</summary>
+    private static List<PortalMaintenanceUpdate> Updates(JsonElement item)
+    {
+        var result = new List<PortalMaintenanceUpdate>();
+        if (item.TryGetProperty("updates", out var array) && array.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in array.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object))
+            {
+                var at = PortalTime.Parse(Str(entry, "at"));
+                var message = Str(entry, "message").Trim();
+                if (at is not null && message.Length > 0)
+                {
+                    result.Add(new PortalMaintenanceUpdate(at.Value, message));
+                }
+            }
+        }
+
+        return result.OrderByDescending(u => u.At).Take(MaxUpdates).ToList();
     }
 
     private static string Str(JsonElement element, string name) =>
