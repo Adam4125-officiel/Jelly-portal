@@ -63,6 +63,12 @@ File Transformation is installed.
 The portal must be **Status Portal 1.12.0 or newer** (it adds the `detail=full` option this plugin reads) with its
 Display device API switched on.
 
+Some details need **Status Portal 2.2.0 or newer**: under a service, "may be disrupted by maintenance" (when something
+it depends on is in maintenance); on a maintenance window, where it is ("on VM: Media"), an **Extended** badge with the
+original end, and the last three notes the administrator wrote. Before 2.2.0 (1.12.0 to 2.1.x) the portal simply does not
+send them: the bubble looks and behaves exactly as it did, with no error and no empty heading. Update the portal first,
+then the plugin.
+
 ## How it looks
 
 The icon sits with the other icons of the Jellyfin header (Modern and Legacy layouts) and shows one state at a time:
