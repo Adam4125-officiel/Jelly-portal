@@ -18,12 +18,17 @@ sys.path.insert(0, str(ROOT / "dev"))
 import fake_portal  # noqa: E402
 
 FIXTURES = ROOT / "Jellyfin.Plugin.JellyPortal.Tests" / "Fixtures" / "portal-1.12.0"
+FIXTURES_220 = ROOT / "Jellyfin.Plugin.JellyPortal.Tests" / "Fixtures" / "portal-2.2.0"
 STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
 QUERY = "/api/device/summary?sections=services,incidents,maintenance,announcements&services=all&detail=full"
 
 
 def real(name):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def real220(name):
+    return json.loads((FIXTURES_220 / name).read_text(encoding="utf-8"))
 
 
 def shape(value):
@@ -64,6 +69,8 @@ class ShapeTests(unittest.TestCase):
     def test_every_ok_scenario_has_the_keys_and_key_order_of_the_real_answer(self):
         expected = real("full_scenario.json")
         for name in fake_portal.OK_SCENARIOS:
+            if name in fake_portal.DETAIL_SCENARIOS:
+                continue  # 2.2.0 shapes: see Portal220ShapeTests
             with self.subTest(scenario=name):
                 body = fake_portal.build(name)
                 self.assertEqual(list(body), list(expected))
@@ -106,6 +113,60 @@ class ShapeTests(unittest.TestCase):
 
     def test_the_marker_is_the_fifth_key(self):
         self.assertEqual(list(fake_portal.build("ok"))[:5], ["v", "now", "site", "overall", "detail"])
+
+
+class Portal220ShapeTests(unittest.TestCase):
+    """The scenarios that add what portal 2.2.0 sends, against the real 2.2.0 answers."""
+
+    def test_the_service_and_window_keys_and_their_order_are_the_real_ones(self):
+        real_scenario, real_worst = real220("full_scenario.json"), real220("full_worstcase.json")
+        # Every key a real 2.2.0 service or window item can carry, in the order the portal writes them.
+        service_keys = list(shape(real_worst["services"]["items"])[0])
+        window_keys = list(shape(real_worst["maintenance"]["items"])[0])
+        self.assertEqual(service_keys, ["name", "status", "ms", "impacted_by"])
+        self.assertEqual(window_keys, ["title", "state", "services", "starts", "ends", "service_names", "description",
+                                       "target", "extended", "original_ends", "updates"])
+        self.assertEqual(list(real_scenario), list(fake_portal.build("details_busy")))
+        for name in fake_portal.DETAIL_SCENARIOS:
+            body = fake_portal.build(name)
+            for item in body["services"]["items"]:
+                self.assertEqual(list(item), [k for k in service_keys if k in item], f"{name} {item['name']}")
+            for item in body["maintenance"]["items"]:
+                self.assertEqual(list(item), [k for k in window_keys if k in item], f"{name} {item['title']}")
+                self.assertIn("updates", item)
+                self.assertEqual(list(item["updates"][0]) if item["updates"] else ["at", "message"], ["at", "message"])
+                self.assertLessEqual(len(item["updates"]), 3)
+            for _, value in stamps(body):
+                self.assertRegex(value, STAMP)
+
+    def test_what_an_impacted_service_and_an_extended_window_look_like(self):
+        body = fake_portal.build("details_busy")
+        items = {i["name"]: i for i in body["services"]["items"]}
+        self.assertEqual(items["Sonarr"]["impacted_by"], ["Radarr"])
+        self.assertEqual(items["Seerr"]["impacted_by"], [])
+        self.assertNotIn("impacted_by", items["Radarr"])     # the one in maintenance is not itself impacted
+        extended = body["maintenance"]["items"][0]
+        self.assertTrue(extended["extended"])
+        self.assertLess(extended["original_ends"], extended["ends"])
+        self.assertEqual(extended["target"], "VM: Media")
+        self.assertEqual(len(extended["updates"]), 3)
+        self.assertEqual([u["at"] for u in extended["updates"]], sorted((u["at"] for u in extended["updates"]), reverse=True))
+        plain = body["maintenance"]["items"][-1]
+        self.assertNotIn("target", plain)
+        self.assertEqual(plain["updates"], [])
+
+    def test_the_older_scenarios_carry_none_of_the_new_keys(self):
+        for name in fake_portal.OK_SCENARIOS:
+            if name in fake_portal.DETAIL_SCENARIOS:
+                continue
+            raw = json.dumps(fake_portal.build(name))
+            for key in ("impacted_by", "target", "extended", "original_ends", "updates"):
+                self.assertNotIn(f'"{key}"', raw, f"{name}: {key}")
+
+    def test_a_portal_that_ignores_detail_full_sends_none_of_it_either(self):
+        raw = json.dumps(fake_portal.build("details_busy", full=False))
+        for key in ("impacted_by", "target", "extended", "original_ends", "updates"):
+            self.assertNotIn(f'"{key}"', raw)
 
 
 class ServerTests(unittest.TestCase):
