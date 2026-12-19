@@ -240,7 +240,7 @@
 
 .jellyportal-impact::before { content: "\25C6\00a0"; }
 
-.jellyportal-tag-extended {
+.jellyportal-tag.jellyportal-tag-extended {
     background: transparent;
     box-shadow: inset 0 0 0 1px var(--jellyportal-violet, #b388ff);
     color: var(--jellyportal-violet, #b388ff);
