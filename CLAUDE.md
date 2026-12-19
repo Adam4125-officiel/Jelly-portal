@@ -435,10 +435,13 @@ commit that carries no RC tag). The stable build is code-identical to rc.2 and w
 a catalog with only the stable repository: it offers `0.1.0.100` alone; 338 bubble checks and the playback check in Modern and
 Legacy passed). All PRs (#1-#11) are merged. The owner can stay on the unstable repository, which offers stables too.
 
-**Portal 2.2.0 details (branch `feat/maintenance-details`, PR open, not released):** impacted services, maintenance target,
-"Extended" badge and notes, see *The status portal side*. They need Status Portal >= 2.2.0 and degrade cleanly before it
-(older portal: no key, no line). Release order: portal 2.2.0 first, then this plugin as the next minor RC (`v0.2.0-rc.1`);
-the owner tags. Never verified against a real 2.2.0 portal running at the owner's, only its real route in a test client.
+**`v0.2.0` (Jellyfin `0.2.0.100`) is the current stable release (2026-12-19)**: the portal 2.2.0 details (impacted
+services, maintenance target, "Extended" badge and progress notes, see *The status portal side*). PR #13 merged;
+`v0.2.0-rc.1` was tagged by Claude on the branch head `b7e79f1` before the merge (that commit is on `main` through the merge
+commit; next time, cut the RC on `main` after the merge as this file says), and `v0.2.0` on that same commit after the owner
+tested rc.1 on his production with Status Portal 2.2.0 and declared it stable. They need Status Portal >= 2.2.0 and degrade
+cleanly before it (older portal: no key, no line). Known limit: the portal's progress notes are Markdown and are shown here as
+plain text (asterisks visible).
 
 **The portal side is done:** Status Portal **`v1.12.0` is stable** (the owner asked for it on 2026-10-14; PR #29 merged, tag and
 release cut from that repository). The plugin needs >= 1.12.0 (`detail=full`).
